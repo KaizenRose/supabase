@@ -34,3 +34,11 @@ alter role authenticator set pgrst.db_schemas = 'pgrst_no_exposed_schemas';
 -- Reload PostgREST's schema cache
 notify pgrst;
 ```
+
+If you wish to enable the Data API later, you should reset the configuration so that the changes in the dashboard can take effect again:
+
+```sql
+-- Reset the db-schemas and reload the schema cache
+alter role authenticator reset pgrst.db_schemas;
+notify pgrst;
+```
