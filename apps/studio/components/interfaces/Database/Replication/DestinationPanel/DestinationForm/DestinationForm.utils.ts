@@ -31,9 +31,11 @@ import {
   DucklakeSupabaseDestinationConfig,
   IcebergDestinationConfig,
   SnowflakeDestinationConfig,
+  TableSyncCopyConfig,
 } from '@/data/replication/create-destination-pipeline-mutation'
 import { type ReplicationDestinationByIdData } from '@/data/replication/destination-by-id-query'
 import { type ReplicationPipelineByIdData } from '@/data/replication/pipeline-by-id-query'
+import { type ReplicationPublication } from '@/data/replication/publications-query'
 import { type ValidationFailure } from '@/data/replication/validate-destination-mutation'
 import {
   type CreateS3AccessKeyCredentialVariables,
@@ -88,11 +90,18 @@ export const generateDefaultValues = ({
     snowflakeConfigValue && typeof snowflakeConfigValue === 'object'
       ? (snowflakeConfigValue as SnowflakeApiConfig)
       : undefined
+  const tableSyncCopy = pipelineData?.config.table_sync_copy ?? {
+    type: 'include_all_tables' as const,
+  }
+  const tableSyncCopyTableIds =
+    'table_ids' in tableSyncCopy ? tableSyncCopy.table_ids.map((id) => String(id)) : []
 
   return {
     // Common fields
     name: destinationData?.name ?? '',
     publicationName: pipelineData?.config.publication_name ?? '',
+    tableSyncCopyMode: tableSyncCopy.type,
+    tableSyncCopyTableIds,
     maxFillMs: pipelineData?.config?.batch?.max_fill_ms ?? DEFAULT_MAX_FILL_MS,
     maxTableSyncWorkers:
       pipelineData?.config?.max_table_sync_workers ?? DEFAULT_MAX_TABLE_SYNC_WORKERS,
@@ -145,6 +154,63 @@ export const generateDefaultValues = ({
     snowflakeSchema: snowflakeConfig?.schema ?? '',
     snowflakeRole: snowflakeConfig?.role ?? '',
   }
+}
+
+export const buildTableSyncCopyConfig = ({
+  mode,
+  selectedTableIds,
+}: {
+  mode: DestinationPanelSchemaType['tableSyncCopyMode']
+  selectedTableIds: string[]
+}): TableSyncCopyConfig => {
+  if (mode === 'include_all_tables' || mode === 'skip_all_tables') return { type: mode }
+
+  if (selectedTableIds.length === 0) {
+    throw new Error('Select at least one table for the initial copy')
+  }
+
+  const tableIds = selectedTableIds.map(Number)
+  if (tableIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new Error('The selected table IDs are invalid. Refresh and try again.')
+  }
+
+  return {
+    type: mode,
+    table_ids: tableIds,
+  }
+}
+
+// The set of table ids (as strings, matching form state) currently in the
+// selected publication. Selective table-copy only ever offers/keeps ids that
+// are in this set; ids selected previously that fall out of it are dropped at
+// submit time rather than resolved or displayed.
+export const getPublicationTableIds = (
+  publications: ReplicationPublication[],
+  publicationName: string
+): Set<string> => {
+  const publication = publications.find(({ name }) => name === publicationName)
+  return new Set((publication?.tables ?? []).map(({ id }) => String(id)))
+}
+
+// Drops selected table ids that are no longer in the current publication.
+// Selective table-copy ids are validated against the publication server-side
+// (etl-api rejects ids that aren't published), so stale ids must be pruned
+// before submitting rather than sent as-is.
+export const pruneStaleSelectedTableIds = ({
+  mode,
+  selectedTableIds,
+  publications,
+  publicationName,
+}: {
+  mode: DestinationPanelSchemaType['tableSyncCopyMode']
+  selectedTableIds: string[]
+  publications: ReplicationPublication[]
+  publicationName: string
+}): string[] => {
+  if (mode === 'include_all_tables' || mode === 'skip_all_tables') return selectedTableIds
+
+  const publicationTableIds = getPublicationTableIds(publications, publicationName)
+  return selectedTableIds.filter((id) => publicationTableIds.has(id))
 }
 
 const buildBigQueryConfig = (

@@ -34,7 +34,11 @@ import { AnalyticsBucketFields } from './AnalyticsBucket/Fields'
 import { getBigQueryValidationIssues } from './BigQuery/BigQuery.utils'
 import { BigQueryFields } from './BigQuery/Fields'
 import { DestinationPanelFormSchema as FormSchema } from './DestinationForm.schema'
-import { areValidationFailuresEqual, generateDefaultValues } from './DestinationForm.utils'
+import {
+  areValidationFailuresEqual,
+  generateDefaultValues,
+  pruneStaleSelectedTableIds,
+} from './DestinationForm.utils'
 import { DestinationNameInput } from './DestinationNameInput'
 import { getDucklakeValidationIssues } from './DuckLake/DuckLake.utils'
 import { DuckLakeFields } from './DuckLake/Fields'
@@ -44,6 +48,7 @@ import { PipelineCostDialog } from './PipelineCostDialog'
 import { PublicationSelection } from './PublicationSelection'
 import { SnowflakeFields } from './Snowflake/Fields'
 import { getSnowflakeValidationIssues } from './Snowflake/Snowflake.utils'
+import { TableCopySelection } from './TableCopySelection'
 import { useDestinationForm } from './useDestinationForm'
 import { ValidationFailuresSection } from './ValidationFailuresSection'
 import { ValidationWarningsDialog } from './ValidationWarningsDialog'
@@ -113,6 +118,7 @@ export const DestinationForm = ({
 
   const {
     data: publications = [],
+    isPending: isLoadingPublications,
     isSuccess: isSuccessPublications,
     refetch: refetchPublications,
   } = useReplicationPublicationsQuery({ projectRef, sourceId })
@@ -127,9 +133,12 @@ export const DestinationForm = ({
     pipelineId: existingDestination?.pipelineId,
   })
 
+  // Revealed API keys are only ever consumed as the default catalog token for
+  // Analytics Bucket (Iceberg) destinations, so don't fetch them for other
+  // destination types.
   const { data: apiKeysData } = useAPIKeys(
     { projectRef, reveal: true },
-    { enabled: canReadAPIKeys }
+    { enabled: canReadAPIKeys && selectedType === 'Analytics Bucket' }
   )
   const { serviceKey } = apiKeysData ?? {}
   const catalogToken = serviceKey?.api_key ?? ''
@@ -173,6 +182,14 @@ export const DestinationForm = ({
             message,
             path: [path],
           })
+        }
+
+        if (
+          (data.tableSyncCopyMode === 'include_tables' ||
+            data.tableSyncCopyMode === 'skip_tables') &&
+          data.tableSyncCopyTableIds.length === 0
+        ) {
+          addRequiredFieldError('tableSyncCopyTableIds', 'Select at least one table')
         }
 
         if (selectedType === 'BigQuery') {
@@ -240,7 +257,20 @@ export const DestinationForm = ({
     setShowCostDialog(true)
   }
 
-  const onSubmit = async (data: z.infer<typeof FormSchema>) => {
+  const onSubmit = async (rawData: z.infer<typeof FormSchema>) => {
+    // Selective table-copy ids are validated against the publication
+    // server-side, so drop any previously selected id that has since fallen
+    // out of the publication before validating or submitting.
+    const data: z.infer<typeof FormSchema> = {
+      ...rawData,
+      tableSyncCopyTableIds: pruneStaleSelectedTableIds({
+        mode: rawData.tableSyncCopyMode,
+        selectedTableIds: rawData.tableSyncCopyTableIds,
+        publications,
+        publicationName: rawData.publicationName,
+      }),
+    }
+
     // Editing an existing pipeline doesn't incur a new initial copy, so it skips the cost gate.
     if (editMode) {
       await submitPipeline({
@@ -344,6 +374,11 @@ export const DestinationForm = ({
                     sourceId={sourceId}
                     visible={visible}
                     onSelectNewPublication={() => setPublicationPanelVisible(true)}
+                  />
+                  <TableCopySelection
+                    form={form}
+                    publications={publications}
+                    isLoadingPublications={isLoadingPublications}
                   />
                   <FormItemLayout
                     isReactForm={false}

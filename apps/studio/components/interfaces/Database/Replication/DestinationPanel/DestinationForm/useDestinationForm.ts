@@ -9,6 +9,7 @@ import { DestinationPanelFormSchema as FormSchema } from './DestinationForm.sche
 import {
   buildDestinationConfig,
   buildDestinationConfigForValidation,
+  buildTableSyncCopyConfig,
 } from './DestinationForm.utils'
 import {
   useCreateDestinationPipelineMutation,
@@ -111,6 +112,17 @@ export const useDestinationForm = ({ selectedType }: { selectedType: Destination
   }) => {
     if (!projectRef || !sourceId) return { canContinue: false, warnings: [] }
 
+    let tableSyncCopy
+    try {
+      tableSyncCopy = buildTableSyncCopyConfig({
+        mode: data.tableSyncCopyMode,
+        selectedTableIds: data.tableSyncCopyTableIds,
+      })
+    } catch (error) {
+      toast.error((error as Error).message)
+      return { canContinue: false, warnings: [] }
+    }
+
     setHasRunValidation(true)
 
     // Call both validation endpoints in parallel and wait for both to complete
@@ -125,6 +137,7 @@ export const useDestinationForm = ({ selectedType }: { selectedType: Destination
         maxTableSyncWorkers: data.maxTableSyncWorkers,
         maxCopyConnectionsPerTable: data.maxCopyConnectionsPerTable,
         invalidatedSlotBehavior: data.invalidatedSlotBehavior,
+        tableSyncCopy,
       }),
       validatePipeline({
         projectRef,
@@ -134,6 +147,7 @@ export const useDestinationForm = ({ selectedType }: { selectedType: Destination
         maxTableSyncWorkers: data.maxTableSyncWorkers,
         maxCopyConnectionsPerTable: data.maxCopyConnectionsPerTable,
         invalidatedSlotBehavior: data.invalidatedSlotBehavior,
+        tableSyncCopy,
       }),
     ])
 
@@ -207,12 +221,17 @@ export const useDestinationForm = ({ selectedType }: { selectedType: Destination
       const batchConfig: BatchConfig | undefined =
         data.maxFillMs !== undefined ? { maxFillMs: data.maxFillMs } : undefined
       const hasBatchFields = batchConfig !== undefined
+      const tableSyncCopy = buildTableSyncCopyConfig({
+        mode: data.tableSyncCopyMode,
+        selectedTableIds: data.tableSyncCopyTableIds,
+      })
 
       const pipelineConfig = {
         publicationName: data.publicationName,
         maxTableSyncWorkers: data.maxTableSyncWorkers,
         maxCopyConnectionsPerTable: data.maxCopyConnectionsPerTable,
         invalidatedSlotBehavior: data.invalidatedSlotBehavior,
+        tableSyncCopy,
         ...(hasBatchFields ? { batch: batchConfig } : {}),
       }
 
