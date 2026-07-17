@@ -388,6 +388,7 @@ allow_list = [
     "SolidStart",
     "Spotify",
     "Sqitch",
+    "subfield",
     "Supabase",
     "Supavisor",
     "SvelteKit",
